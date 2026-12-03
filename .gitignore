@@ -1,0 +1,26 @@
+node_modules
+dist
+.dev.vars
+.wrangler
+.DS_Store
+.firebaserc
+.env
+.env.*
+
+service-account*.json
+firebase-adminsdk-*.json
+*-key.json
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Model bundles (large / private) — keep only the placeholder README
+inference-service/bundle/*
+!inference-service/bundle/README.md
+inference-service/bundle-dummy/
+model-export/app_bundle/
+*.onnx
+*.pth

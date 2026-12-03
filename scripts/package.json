@@ -1,0 +1,11 @@
+{
+  "name": "eggplantcare-admin-tools",
+  "private": true,
+  "scripts": {
+    "set-admin": "node set-admin-claim.cjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.2"
+  },
+  "license": "MIT"
+}

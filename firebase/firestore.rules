@@ -1,0 +1,75 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.token.admin == true; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+
+    // Optional string field with a maximum length.
+    function optStr(d, key, max) { return !(key in d) || (d[key] is string && d[key].size() <= max); }
+    function validProfile(d) {
+      return optStr(d, 'fullName', 100)
+        && optStr(d, 'phone', 30)
+        && optStr(d, 'location', 120)
+        && optStr(d, 'farmSize', 60)
+        && optStr(d, 'cropVariety', 80)
+        && optStr(d, 'bio', 1000)
+        && optStr(d, 'createdAt', 40)
+        && optStr(d, 'updatedAt', 40)
+        && optStr(d, 'email', 254)
+        && (!('profilePhotoUrl' in d) || d.profilePhotoUrl == ''
+            || (d.profilePhotoUrl is string && d.profilePhotoUrl.size() <= 2048
+                && d.profilePhotoUrl.matches('^https://firebasestorage\\.googleapis\\.com/.*')));
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.role == 'user'
+        && request.resource.data.keys().hasOnly([
+          'uid', 'email', 'fullName', 'phone', 'location', 'farmSize',
+          'cropVariety', 'bio', 'profilePhotoUrl', 'role', 'createdAt', 'updatedAt'
+        ])
+        && validProfile(request.resource.data);
+      allow update: if isOwner(uid)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'email', 'fullName', 'phone', 'location', 'farmSize',
+          'cropVariety', 'bio', 'profilePhotoUrl', 'updatedAt'
+        ])
+        && validProfile(request.resource.data);
+      allow delete: if false;
+    }
+
+    // ---- Model registry (written only by the Cloudflare Worker's admin API) ----
+    // The web app reads the active model through the Worker (/api/model); admins may
+    // also read these documents directly. Endpoint URLs and tokens live in
+    // modelSecrets, which no client can ever read.
+    match /models/{modelId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /settings/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /modelEvents/{eventId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /modelSecrets/{modelId} {
+      allow read, write: if false;
+    }
+
+    match /scans/{scanId} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      // Scan records are written only by the authenticated Cloudflare Worker using a
+      // server-only service account, after it has read the stored image and validated
+      // the model output against the study's 3-class contract. Never trust
+      // client-submitted AI results.
+      allow create, update, delete: if false;
+    }
+  }
+}

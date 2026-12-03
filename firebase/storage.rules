@@ -1,0 +1,29 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Leaf photos: private to the owner. The Worker reads them with a server
+    // service account (Storage Object Viewer) — that access bypasses these rules.
+    // Images are write-once: an existing scan image cannot be silently replaced.
+    match /leaf-images/{uid}/{fileName} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null
+        && request.auth.uid == uid
+        && fileName.matches('^[A-Za-z0-9._-]{1,200}$')
+        && request.resource.size > 0
+        && request.resource.size <= 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      // Client cleans up an upload whose analysis failed.
+      allow delete: if request.auth != null && request.auth.uid == uid;
+      allow update: if false;
+    }
+    match /profile-images/{uid}/avatar {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}

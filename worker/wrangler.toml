@@ -1,0 +1,53 @@
+# EggplantCare AI — Cloudflare Worker API
+# Deploy:  npx wrangler deploy        (or connect this repo in Workers & Pages → Create → Import a repository,
+#                                       root directory "worker")
+name = "eggplantcare-api"
+main = "src/index.ts"
+compatibility_date = "2026-10-01"
+workers_dev = true
+upload_source_maps = true
+
+[observability]
+enabled = true
+
+[vars]
+ENVIRONMENT = "production"
+# Exact origins of the two Cloudflare Pages sites (web + admin), comma-separated, no trailing slash.
+# Add your custom domains here too, e.g. "https://eggplantcare.pages.dev,https://eggplantcare-admin.pages.dev"
+ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:5174"
+FIREBASE_PROJECT_ID = "replace-with-firebase-project-id"
+# e.g. "your-project.firebasestorage.app" or "your-project.appspot.com"
+FIREBASE_STORAGE_BUCKET = "replace-with-firebase-storage-bucket"
+# Where scan photos go:
+#   "none"     the browser sends the photo to the Worker; it is analysed and NOT stored (history keeps a
+#              small preview). Works on the free Firebase Spark plan — no Cloud Storage needed.
+#   "firebase" photos are kept in Firebase Storage (needs the Blaze plan) and the Worker reads them from there.
+IMAGE_STORAGE = "none"
+MAX_IMAGE_BYTES = "8388608"
+# Canonical BI-EDE class order (thesis taxonomy). Must match the model bundle.
+CLASS_ORDER = "healthy,fungal,mosaic_virus"
+# Free CPU inference hosts can cold-start slowly.
+AI_TIMEOUT_MS = "60000"
+
+# Secrets — set with `npx wrangler secret put NAME` (or Dashboard → Worker → Settings → Variables and Secrets).
+# Never commit them.
+#   FIREBASE_CLIENT_EMAIL   service account e-mail (role: Cloud Datastore User; + Storage Object Viewer if IMAGE_STORAGE="firebase")
+#   FIREBASE_PRIVATE_KEY    the service account private key (with \n escapes)
+#   AI_INFERENCE_URL        default inference service, e.g. https://<user>-<space>.hf.space/predict
+#   AI_INFERENCE_TOKEN      the same value as INFERENCE_TOKEN on the inference service
+# Optional:
+#   AI_HF_TOKEN             Hugging Face READ token, only if the Space is PRIVATE
+#   AI_PROFILE              profile used when no model registry entry is active (default: bundle default)
+#
+# Which model the app uses is chosen in the ADMIN CONSOLE (Models page). Registered models with
+# "default endpoint" use AI_INFERENCE_URL/AI_INFERENCE_TOKEN; other models can have their own endpoint.
+
+# Per-user limit for scans and explanation maps (Workers Rate Limiting, wrangler >= 4.36).
+[[ratelimits]]
+name = "SCAN_RATE_LIMITER"
+namespace_id = "1001"
+  [ratelimits.simple]
+  limit = 10
+  period = 60
+
+# Local development (`npm run dev`) reads .dev.vars and overrides ENVIRONMENT there.

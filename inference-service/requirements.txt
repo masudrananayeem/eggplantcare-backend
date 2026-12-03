@@ -1,0 +1,7 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+onnxruntime>=1.18,<2
+numpy>=1.26,<3
+pillow>=10.4,<13
+# Only used when HF_BUNDLE_REPO is set (bundle downloaded from a Hugging Face model repo)
+huggingface_hub>=0.24,<2
