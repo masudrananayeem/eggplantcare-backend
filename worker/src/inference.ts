@@ -32,18 +32,30 @@ export interface InferenceEnv {
   AI_TIMEOUT_MS?: string;
 }
 
+function validUrl(value: string | undefined, name: string): string | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol === "http:" || url.protocol === "https:") return trimmed;
+  } catch { /* reported below */ }
+  console.error(`${name} is not a valid http(s) URL — check the Worker secret/.dev.vars value`);
+  return undefined;
+}
+
 export function environmentTarget(env: InferenceEnv): Target | null {
-  if (!env.AI_INFERENCE_URL) return null;
+  const predictUrl = validUrl(env.AI_INFERENCE_URL, "AI_INFERENCE_URL");
+  if (!predictUrl) return null;
   return {
     modelId: ENVIRONMENT_MODEL_ID,
     entry: null,
     source: "environment",
-    predictUrl: env.AI_INFERENCE_URL,
-    token: env.AI_INFERENCE_TOKEN || undefined,
+    predictUrl,
+    token: env.AI_INFERENCE_TOKEN?.trim() || undefined,
     hfToken: env.AI_HF_TOKEN || undefined,
     profile: env.AI_PROFILE || null,
-    modelInfoUrl: env.AI_MODEL_INFO_URL || undefined,
-    explainUrl: env.AI_EXPLAIN_URL || undefined
+    modelInfoUrl: validUrl(env.AI_MODEL_INFO_URL, "AI_MODEL_INFO_URL"),
+    explainUrl: validUrl(env.AI_EXPLAIN_URL, "AI_EXPLAIN_URL")
   };
 }
 
@@ -154,7 +166,9 @@ export type LiveInfo = ReturnType<typeof sanitizeModelInfo>;
 const liveCache = new Map<string, { body: { reachable: boolean; info?: LiveInfo }; expiresAt: number }>();
 
 export async function fetchLiveInfo(target: Target, useCache = true): Promise<{ reachable: boolean; info?: LiveInfo }> {
-  const url = new URL(serviceUrl(target, "model-info"));
+  let url: URL;
+  try { url = new URL(serviceUrl(target, "model-info")); }
+  catch { return { reachable: false }; }
   if (target.profile) url.searchParams.set("profile", target.profile);
   const key = `${url}|${target.modelId}`;
   const hit = liveCache.get(key);
