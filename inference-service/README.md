@@ -66,6 +66,7 @@ Images are decoded with Pillow, EXIF orientation is applied (`exifTranspose`), f
 3. **Parity gate**: `python tools/check_parity.py bundle` must print `PASS`. It re-runs the service pipeline on the SOURCE-validation parity images and compares with probabilities that the training code computed in Kaggle.
 4. Run locally: `INFERENCE_TOKEN=... uvicorn app.main:app --port 7860`.
 5. Deploy the Docker image. Free CPU option: a Hugging Face Space with the Docker SDK (this README's header configures it). Secrets: `INFERENCE_TOKEN`, and `HF_TOKEN` + variable `HF_BUNDLE_REPO` when the bundle lives in a private model repo. A public Space with a private bundle repo keeps the weights private without extra Worker settings; a private Space also works if the Worker gets `AI_HF_TOKEN`. Free hosts sleep when idle, so the first request can take up to a minute — the Worker timeout is 60 s by default.
+   Shortcut: `python tools/deploy_hf_space.py` (run in this folder) creates or updates the Space, sets the variable and both secrets, uploads only the service code, waits for the build and checks `/health` and `/predict`.
 
 > Kaggle-only rule: the thesis protocol requires all *research computation* (training, evaluation, statistics) on Kaggle. Serving a frozen model for a demo is not research computation, but confirm the hosting choice with your supervisor. App latency measured on this host must not be reported as the thesis efficiency benchmark (protocol §9.5).
 

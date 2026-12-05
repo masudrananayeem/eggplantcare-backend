@@ -1,5 +1,21 @@
 # Changelog
 
+## v9.2 — laptop server (2026-12-05)
+- `eggplantcare-backend/laptop.py` (Python standard library only, Windows-first):
+  - `check`: checks Python packages, model bundle (SHA-256 + self-test), `worker/.dev.vars` and `frontend/.env`; fixes small mistakes itself (malformed `VITE_API_BASE_URL` such as `http://localhost:8787cd`, bad `AI_INFERENCE_URL`, missing local origins, duplicate keys) and keeps CRLF line endings.
+  - `bundle`: installs the real bundle from the Drive zip (or the loose manifest + ONNX files) into `inference-service/bundle`, validated before the old one is replaced.
+  - `local`: model + API + web + admin in one window with readiness checks; refuses a stale dummy model server or a busy port; Ctrl+C stops everything.
+  - `deploy`: Cloudflare login, Pages projects, Worker deploy with `ALLOWED_ORIGINS`, Firebase secrets from `.dev.vars` (`wrangler secret bulk`), production build (`.env.production`) and Pages upload.
+  - `online`: Cloudflare quick tunnel to the laptop's model server; updates the published Worker's `AI_INFERENCE_URL` / `AI_INFERENCE_TOKEN` and verifies `/api/model` end to end.
+- One strong model token (`~/bi-ede-inference-token.txt`) shared by the model server, the local Worker and the published Worker.
+- `wrangler.toml` carries the Firebase project id and bucket; `.laptop/` is git-ignored.
+- `deploy_hf_space.py` explains the 402 (Hugging Face Docker Spaces now need PRO) and points to the laptop server.
+- Guides: `START_HERE.md` (root) and `eggplantcare-backend/LAPTOP_SERVER.md`.
+
+## v9.1 — deploy helpers (2026-12-05)
+- `inference-service/tools/deploy_hf_space.py`: one command creates/updates the Hugging Face Space, sets `HF_BUNDLE_REPO`, `HF_TOKEN`, `INFERENCE_TOKEN`, uploads only the service code, waits for the build and checks `/health` and `/predict`.
+- Worker ignores a malformed `AI_INFERENCE_URL` (logs it) instead of failing `/api/model` with 500.
+
 ## v9 — model registry, final thesis content, Cloudflare-ready split (2026-12-03)
 
 ### Repos

@@ -1,5 +1,7 @@
 # EggplantCare AI v9 — A থেকে Z deploy নির্দেশনা (বাংলা)
 
+> **2026-12 আপডেট:** Hugging Face-এ Docker Space এখন PRO ($9/মাস) ছাড়া বানানো যায় না। তাই সহজ পথ: **laptop-ই model server** — `eggplantcare-backend/LAPTOP_SERVER.md` (বা root-এর `START_HERE.md`) দেখো। এক command-এ local run (`python laptop.py local`), deploy (`python laptop.py deploy`) আর live model (`python laptop.py online`)। নিচের ধাপ ৫ (HF Space) এখন শুধু PRO থাকলে কাজে লাগবে।
+
 এই guide মেনে চললে পুরো system live হবে:
 
 | অংশ | Repo | কোথায় চলবে | খরচ |
@@ -113,21 +115,35 @@ Worker server-side থেকে Firestore-এ scan record লেখে।
 
 ## ৫. Model server — Hugging Face Space
 
-1. https://huggingface.co/new-space → নাম `bi-ede-inference` → **SDK: Docker → Blank** → Hardware: **CPU basic (free)** → Visibility: **Public** (model ফাইল আলাদা private repo-তে, তাই Space public হলেও weight গোপন থাকে)।
-2. Space-এ `eggplantcare-backend/inference-service/` folder-এর ভেতরের সব upload করো (README.md-এর উপরের অংশে Docker/port সেট করা আছে):
+> ⚠️ Free account-এ এই ধাপ এখন `402 Payment Required` দেয় (Docker Space-এ PRO লাগে)। PRO না থাকলে এই ধাপ বাদ দাও, `LAPTOP_SERVER.md` অনুযায়ী `python laptop.py online` চালাও।
 
-```bash
-git clone https://huggingface.co/spaces/<hf-username>/bi-ede-inference
-cp -r eggplantcare-backend/inference-service/* bi-ede-inference/
-cd bi-ede-inference && git add . && git commit -m "BI-EDE inference v2" && git push
+**সহজ উপায় (recommended): এক command-এ সব।** PowerShell-এ `eggplantcare-backend\inference-service` folder-এ গিয়ে:
+
+```powershell
+python tools/deploy_hf_space.py
 ```
 
-   (push-এর password হিসেবে HF write token দাও।)
-3. Space → **Settings → Variables and secrets**:
-   - Secret `INFERENCE_TOKEN` = অংশ ০-এর token
-   - Secret `HF_TOKEN` = HF **Read** token
+Script টা HF **write** token চাইবে (paste করলে কিছু দেখাবে না, এটা স্বাভাবিক), তারপর নিজে নিজে:
+- `<username>/bi-ede-app-bundle` repo-তে manifest + ৩টা ONNX আছে কিনা দেখবে
+- Docker Space `bi-ede-inference` বানাবে (Public, free CPU)
+- Variable `HF_BUNDLE_REPO`, Secret `HF_TOKEN` আর `INFERENCE_TOKEN` সেট করবে (`INFERENCE_TOKEN` একবার বানিয়ে `~/bi-ede-inference-token.txt`-এ রাখে)
+- শুধু service code upload করবে (local/dummy bundle বা কোনো secret যায় না)
+- build শেষ হওয়া পর্যন্ত অপেক্ষা করে `/health` (`dummy:false`) আর token দিয়ে `/predict` test করবে
+- শেষে Worker-এর জন্য `AI_INFERENCE_URL` দেখাবে
+
+আবার চালালে কিছু duplicate হয় না (একই Space update হয়, একই token থাকে)।
+
+<details><summary>হাতে করতে চাইলে (UI দিয়ে)</summary>
+
+1. https://huggingface.co/new-space → নাম `bi-ede-inference` → **SDK: Docker → Blank** → Hardware: **CPU basic (free)** → Visibility: **Public** (model ফাইল আলাদা private repo-তে, তাই Space public হলেও weight গোপন থাকে)।
+2. **Space-এর** (model repo-র না) **Settings → Variables and secrets**:
+   - Secret `INFERENCE_TOKEN` = একটা লম্বা random token (`python -c "import secrets; print(secrets.token_urlsafe(36))"`)
+   - Secret `HF_TOKEN` = HF **Read** token (`hf_` দিয়ে শুরু)
    - Variable `HF_BUNDLE_REPO` = `<hf-username>/bi-ede-app-bundle`
-4. Space restart হবে। **Logs**-এ `Loaded bundle biede-T3-best_challenge-seed42-…` দেখা যাবে।
+3. Space-এ শুধু এগুলো upload করো: `app/`, `tools/`, `Dockerfile`, `requirements.txt`, `README.md`, `.dockerignore`, `bundle/README.md`। Local `bundle/`-এর dummy ONNX আর `tests/` দিও না।
+4. Build শেষে **Logs**-এ `Loaded bundle biede-T3-best_challenge-seed42-…` দেখা যাবে।
+
+</details>
 
 ✅ যাচাই: browser-এ `https://<hf-username>-bi-ede-inference.hf.space/health` → `"ok":true`, `"dummy":false`, `"profiles":["t3_uniform","t3_weighted","t3_convnext"]`।
 

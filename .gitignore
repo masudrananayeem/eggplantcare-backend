@@ -24,3 +24,7 @@ inference-service/bundle-dummy/
 model-export/app_bundle/
 *.onnx
 *.pth
+
+# laptop.py state, logs and bundle staging
+.laptop/
+inference-service/.bundle_incoming/

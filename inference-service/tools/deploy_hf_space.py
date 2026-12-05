@@ -20,7 +20,6 @@ Options: --space NAME  --bundle-repo OWNER/NAME  --private-space  --dry-run (lis
 from __future__ import annotations
 
 import argparse
-import base64
 import getpass
 import json
 import secrets
@@ -152,7 +151,13 @@ def main() -> None:
         print(f"\n  Notun INFERENCE_TOKEN banano holo, save holo: {TOKEN_FILE}")
 
     print(f"\n[3/6] Space: {space_id}")
-    api.create_repo(space_id, repo_type="space", space_sdk="docker", private=args.private_space, exist_ok=True)
+    try:
+        api.create_repo(space_id, repo_type="space", space_sdk="docker", private=args.private_space, exist_ok=True)
+    except Exception as exc:  # noqa: BLE001
+        if "402" in str(exc):
+            sys.exit("ERROR: Hugging Face e Docker Space ekhon PRO ($9/mash) chhara banano jay na (2026 theke). "
+                     "PRO na nile laptop ke model server banao:  cd ..  ->  python laptop.py online  (LAPTOP_SERVER.md dekho)")
+        raise
     print(f"  OK -- https://huggingface.co/spaces/{space_id}")
 
     print("\n[4/6] Variable + secrets set hocche")

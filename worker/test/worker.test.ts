@@ -337,3 +337,16 @@ describe("direct-upload mode (no Firebase Storage / Spark plan)", () => {
     expect(health.imageStorage).toBe("none");
   });
 });
+
+describe("bad AI_INFERENCE_URL", () => {
+  it("is reported as not configured instead of crashing", async () => {
+    const bad = { ...env(), AI_INFERENCE_URL: "127.0.0.1:7860/predict" };
+    const health = await (await worker.fetch(new Request("https://api.example/api/health"), bad)).json() as any;
+    expect(health.aiConfigured).toBe(false);
+    const model = await worker.fetch(new Request("https://api.example/api/model"), bad);
+    expect(model.status).toBe(200);
+    expect((await model.json() as any).configured).toBe(false);
+    const quoted = { ...env(), AI_INFERENCE_URL: "  https://infer.example/predict  " };
+    expect(((await (await worker.fetch(new Request("https://api.example/api/health"), quoted)).json()) as any).aiConfigured).toBe(true);
+  });
+});
