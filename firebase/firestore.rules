@@ -59,6 +59,11 @@ service cloud.firestore {
       allow read: if isAdmin();
       allow write: if false;
     }
+    // Admins tab audit log (grant/revoke admin), written only by the Worker.
+    match /adminEvents/{eventId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
     match /modelSecrets/{modelId} {
       allow read, write: if false;
     }

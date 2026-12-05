@@ -13,6 +13,9 @@ export class FakeGoogle {
   calls: Call[] = [];
   firestoreDown = false;
   storage = new Map<string, { bytes: Uint8Array; contentType: string; generation: string }>();
+  /** Firebase Auth users (Identity Toolkit admin API); authDenied = service account lacks the IAM role. */
+  authUsers = new Map<string, { localId: string; email: string; displayName?: string; customAttributes?: string; disabled?: boolean; validSince?: string; createdAt?: string; lastLoginAt?: string }>();
+  authDenied = false;
   inference: (url: string, init: RequestInit | undefined, body: any) => Response | Promise<Response> = () => new Response("no inference", { status: 500 });
 
   put(collection: string, id: string, data: Record<string, unknown>) { this.docs.set(`${collection}/${id}`, toFirestoreFields(data)); }
@@ -34,6 +37,7 @@ export class FakeGoogle {
       if (url.includes("alt=media")) return new Response(obj.bytes);
       return Response.json({ size: String(obj.bytes.length), contentType: obj.contentType, generation: obj.generation });
     }
+    if (url.startsWith("https://identitytoolkit.googleapis.com/v1/projects/")) return this.identity(url, method, init);
     const fs = url.match(/^https:\/\/firestore\.googleapis\.com\/v1\/projects\/[^/]+\/databases\/\(default\)\/documents(.*)$/);
     if (fs) {
       if (this.firestoreDown) return new Response("down", { status: 503 });
@@ -51,7 +55,15 @@ export class FakeGoogle {
     if (pathPart === ":runQuery" && method === "POST") {
       const q = JSON.parse(String(init!.body)).structuredQuery;
       const col = q.from[0].collectionId;
-      const rows = this.list(col).sort((a, b) => String(b.data.at).localeCompare(String(a.data.at)) || b.id.localeCompare(a.id)).slice(0, q.limit || 100);
+      let rows = this.list(col).filter(r => matches(r.data, q.where));
+      const order = q.orderBy?.[0];
+      if (order && order.field.fieldPath !== "at") {
+        const dir = order.direction === "DESCENDING" ? -1 : 1;
+        rows = rows.sort((a, b) => dir * (Number(pick(a.data, order.field.fieldPath)) - Number(pick(b.data, order.field.fieldPath))));
+      } else {
+        rows = rows.sort((a, b) => String(b.data.at).localeCompare(String(a.data.at)) || b.id.localeCompare(a.id));
+      }
+      rows = rows.slice(0, q.limit || 100);
       return Response.json(rows.map(r => ({ document: { name: `x/${col}/${r.id}`, fields: toFirestoreFields(r.data) } })));
     }
     const parts = pathPart.replace(/^\//, "").split("/").map(decodeURIComponent);
@@ -71,6 +83,24 @@ export class FakeGoogle {
       if (!this.docs.has(key) && params.get("currentDocument.exists") === "true") return new Response("{}", { status: 404 });
       this.docs.delete(key);
       return Response.json({});
+    }
+    return new Response("unsupported", { status: 500 });
+  }
+
+  private identity(url: string, method: string, init?: RequestInit): Response {
+    if (this.authDenied) return new Response(JSON.stringify({ error: { code: 403, status: "PERMISSION_DENIED" } }), { status: 403 });
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (url.includes("accounts:batchGet") && method === "GET") return Response.json({ users: [...this.authUsers.values()] });
+    if (url.endsWith("accounts:lookup") && method === "POST") {
+      const users = [...this.authUsers.values()].filter(u => (body.email || []).includes(u.email) || (body.localId || []).includes(u.localId));
+      return Response.json(users.length ? { users } : {});
+    }
+    if (url.endsWith("accounts:update") && method === "POST") {
+      const u = this.authUsers.get(body.localId);
+      if (!u) return new Response(JSON.stringify({ error: { message: "USER_NOT_FOUND" } }), { status: 400 });
+      if (body.customAttributes !== undefined) u.customAttributes = body.customAttributes;
+      if (body.validSince !== undefined) u.validSince = body.validSince;
+      return Response.json({ localId: u.localId });
     }
     return new Response("unsupported", { status: 500 });
   }
@@ -96,6 +126,31 @@ export class FakeGoogle {
     }
     return Response.json({ writeResults: [] });
   }
+}
+
+function pick(data: Record<string, any>, path: string): any {
+  return path.split(".").reduce((v, k) => (v && typeof v === "object" ? v[k] : undefined), data as any);
+}
+
+function value(v: any): any {
+  if ("integerValue" in v) return Number(v.integerValue);
+  if ("doubleValue" in v) return v.doubleValue;
+  if ("stringValue" in v) return v.stringValue;
+  if ("arrayValue" in v) return (v.arrayValue.values || []).map(value);
+  return null;
+}
+
+/** Enough of Firestore's structured-query filters for the Worker: EQUAL, >=, IN (single or AND). */
+function matches(data: Record<string, any>, where: any): boolean {
+  if (!where) return true;
+  if (where.compositeFilter) return where.compositeFilter.filters.every((f: any) => matches(data, f));
+  const f = where.fieldFilter;
+  const actual = pick(data, f.field.fieldPath);
+  const expected = value(f.value);
+  if (f.op === "EQUAL") return actual === expected;
+  if (f.op === "GREATER_THAN_OR_EQUAL") return typeof actual === "number" && actual >= expected;
+  if (f.op === "IN") return expected.includes(actual);
+  throw new Error(`fake runQuery: unsupported op ${f.op}`);
 }
 
 export async function makePrivateKeyPem() {

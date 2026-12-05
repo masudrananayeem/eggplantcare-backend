@@ -16,7 +16,10 @@ export interface GoogleEnv {
 
 const SCOPES = [
   "https://www.googleapis.com/auth/datastore",
-  "https://www.googleapis.com/auth/devstorage.read_only"
+  "https://www.googleapis.com/auth/devstorage.read_only",
+  // Admin console → Admins tab (grant/revoke the admin custom claim). Needs the IAM role
+  // "Firebase Authentication Admin" on the Worker's service account; everything else works without it.
+  "https://www.googleapis.com/auth/identitytoolkit"
 ].join(" ");
 
 /** True when the Worker has service-account credentials for Firestore/Storage. */
@@ -254,4 +257,21 @@ export async function deleteFirestoreDocument(env: GoogleEnv, collection: string
     console.error("Firestore delete failed", response.status);
     throw new ApiError(502, "DATABASE_WRITE_FAILED", "Could not delete the scan record. Please try again.");
   }
+}
+
+/** Runs a Firestore structured query; returns id + plain data for each matching document. */
+export async function runFirestoreQuery(env: GoogleEnv, structuredQuery: Record<string, unknown>): Promise<{ id: string; data: Record<string, unknown> }[]> {
+  const token = await getAccessToken(env);
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)/documents:runQuery`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ structuredQuery })
+  });
+  if (!response.ok) {
+    console.error("Firestore query failed", response.status);
+    throw new ApiError(502, "DATABASE_READ_FAILED", "Could not read records from the database.");
+  }
+  const rows = await response.json() as { document?: { name: string; fields?: Record<string, FsValue> } }[];
+  return rows.filter(r => r.document).map(r => ({ id: r.document!.name.split("/").pop() || "", data: fromFirestoreFields(r.document!.fields || {}) }));
 }

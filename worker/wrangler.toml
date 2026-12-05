@@ -14,7 +14,7 @@ enabled = true
 ENVIRONMENT = "production"
 # Exact origins of the two Cloudflare Pages sites (web + admin), comma-separated, no trailing slash.
 # Add your custom domains here too, e.g. "https://eggplantcare.pages.dev,https://eggplantcare-admin.pages.dev"
-ALLOWED_ORIGINS = "https://eggplantcare-web.pages.dev,https://eggplantcare-admin.pages.dev,http://localhost:5173,http://localhost:5174"
+ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:5174"
 FIREBASE_PROJECT_ID = "agroplant-d8c06"
 # e.g. "your-project.firebasestorage.app" or "your-project.appspot.com"
 FIREBASE_STORAGE_BUCKET = "agroplant-d8c06.firebasestorage.app"

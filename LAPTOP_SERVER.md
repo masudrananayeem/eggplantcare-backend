@@ -127,6 +127,8 @@ Prothome eta chalao: `python laptop.py check`. Eta ki thik ache ar ki thik nai s
 | Live web e CORS error | Abar `python laptop.py deploy` chalao |
 | Live web e "model offline" | Laptop e `python laptop.py online` chalu ache kina dekho |
 | `Model bundle thik nai: SHA-256 mismatch` | Zip ta abar download koro (bhanga file), tarpor `python laptop.py bundle` |
+| Admin → Admins e "One-time setup: let the API manage admins" | Dhap 7.1 er IAM role ta dao |
+| Notun admin console e dhukte pare na | Oi manush ke sign out kore abar sign in korte bolo |
 
 Protita server er log thake `eggplantcare-backend\.laptop\logs\` folder e.
 
@@ -140,3 +142,36 @@ Deployment ekhon emon:
 - Model server hishebe frozen ONNX bundle `biede-T3-best_challenge-seed42-20261204` cholche researcher er laptop e. Seta **Cloudflare Tunnel** diye API er sathe jukto.
 
 Hugging Face er free Docker Space 2026 e bondho hoye geche (ekhon PRO lage), tai ei setup. Thesis e jodi "not deployed" lekha thake, seta update koro.
+
+---
+
+## 7. Notun feature (v9.3)
+
+1. **Admin → Admins tab:** email likhe notun admin banano ba sorano jay, command line lage na.
+2. **Result e "Ei result ki thik chilo?":** user "Thik" ba "Bhul" dite pare, chaile asol class ar note o. Admin Overview e shob feedback er summary dekhay.
+3. **Dark mode:** web er upore 🌙/☀️ button. Protita browser nijer pochondo mone rakhe.
+4. **Admin Overview → Scans per day:** shesh 14 din er chart. Bar er upor mouse nile shedin er class onujayi bhag dekhay. **Show table** dile pura table.
+
+Ei version deploy korte age copy-paste koro (dhap 0 er moto), tarpor abar chalao:
+```powershell
+cd "D:\Web Development\Eggplantcare-AI\eggplantcare-backend"
+python laptop.py deploy
+```
+
+### 7.1 Notun admin add kora (ekbar 1 ta setup)
+
+**Ekbar matro (1 minute):** API ke admin manage korar permission dao.
+1. https://console.cloud.google.com/iam-admin/iam e jao. Upore project **AgroPlant (agroplant-d8c06)** select kora ache kina dekho.
+2. `eggplantcare-worker@agroplant-d8c06.iam.gserviceaccount.com` er line e **pencil icon (Edit)** chapo.
+3. **Add another role** e search koro `Firebase Authentication Admin`, select koro, tarpor **Save** dao.
+
+**Tarpor jokhon icche:**
+1. Notun manush web e nijer email diye **Sign up** korbe.
+2. Admin console → **Admins** → oi email likhe **Make admin** chapo.
+3. Oi manush **sign out kore abar sign in** korbe, tahole admin console khulbe.
+
+Kauke sorate chaile tar pashe **Remove** chapo. Nijeke ba shesh admin ke sorano jay na, jate keu lock out na hoy.
+Purono command line upay (`npm run set-admin`) o kaj kore.
+
+### 7.2 Thesis er jonno
+User feedback holo **user er nijer kotha**. Eta verified label na, ar thesis er kono result o na. Admin page e o eta lekha ache. Thesis e chaile lekho: "the prototype collects optional user feedback on each prediction for future review", kintu kono accuracy number hishebe use koro na.

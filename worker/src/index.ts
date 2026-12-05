@@ -12,6 +12,8 @@ import {
   adminTestModel, adminUpdateModel, listPublicModels, requireActiveTarget, resolveActive, targetForModel
 } from "./models";
 import { ENVIRONMENT_MODEL_ID } from "./registry";
+import { adminGrant, adminListAdmins, adminRevoke } from "./admins";
+import { adminInsights, saveScanFeedback } from "./insights";
 
 interface RateLimiter { limit(options: { key: string }): Promise<{ success: boolean }> }
 
@@ -73,6 +75,8 @@ export default {
 
       const explainMatch = path.match(/^\/api\/scans\/([A-Za-z0-9_-]{1,64})\/explain$/);
       if (explainMatch && method === "POST") return json(await explainScan(request, env, explainMatch[1]), 200, cors);
+      const feedbackMatch = path.match(/^\/api\/scans\/([A-Za-z0-9_-]{1,64})\/feedback$/);
+      if (feedbackMatch && method === "POST") return json(await scanFeedback(request, env, feedbackMatch[1]), 200, cors);
       const scanMatch = path.match(/^\/api\/scans\/([A-Za-z0-9_-]{1,64})$/);
       if (scanMatch && method === "DELETE") return json(await deleteScan(request, env, scanMatch[1]), 200, cors);
       if (path === "/api/scans" && method === "GET") {
@@ -117,6 +121,11 @@ async function adminRoute(request: Request, env: Env, path: string, method: stri
   if (!user) throw new ApiError(401, "UNAUTHORIZED", "Please sign in.");
   if (!user.admin) throw new ApiError(403, "FORBIDDEN", "Administrator permission is required.");
 
+  if (path === "/api/admin/admins" && method === "GET") return adminListAdmins(env, user);
+  if (path === "/api/admin/admins" && method === "POST") return adminGrant(request, env, user);
+  const adminMatch = path.match(/^\/api\/admin\/admins\/([A-Za-z0-9_-]{1,128})$/);
+  if (adminMatch && method === "DELETE") return adminRevoke(env, user, adminMatch[1]);
+  if (path === "/api/admin/insights" && method === "GET") return adminInsights(env, new URL(request.url), parseClassOrder(env.CLASS_ORDER));
   if (path === "/api/admin/models" && method === "GET") return adminListModels(env);
   if (path === "/api/admin/models" && method === "POST") return adminCreateModel(request, env, user);
   if (path === "/api/admin/models/presets" && method === "POST") return adminInstallPresets(env, user);
@@ -315,6 +324,17 @@ export function normalizeExplanation(raw: unknown, classOrder: string[]) {
  * Deletes the caller's own scan record. The browser then deletes the image itself
  * (Storage rules allow the owner to delete), so the Worker keeps read-only Storage access.
  */
+/** The signed-in owner says whether the prediction was right (stored on the scan as `feedback`). */
+async function scanFeedback(request: Request, env: Env, scanId: string) {
+  const user = await authenticate(request, env);
+  if (!user) throw new ApiError(401, "UNAUTHORIZED", "Please sign in.");
+  if (env.SCAN_RATE_LIMITER) {
+    const { success } = await env.SCAN_RATE_LIMITER.limit({ key: `feedback:${user.uid}` });
+    if (!success) throw new ApiError(429, "RATE_LIMITED", "Too many requests in a short time. Please wait a minute and try again.");
+  }
+  return saveScanFeedback(env, user.uid, scanId, request, parseClassOrder(env.CLASS_ORDER));
+}
+
 async function deleteScan(request: Request, env: Env, scanId: string) {
   const user = await authenticate(request, env);
   if (!user) throw new ApiError(401, "UNAUTHORIZED", "Please sign in.");

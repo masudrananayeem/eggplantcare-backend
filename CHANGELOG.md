@@ -1,5 +1,12 @@
 # Changelog
 
+## v9.3 — admins, feedback, dark mode, daily chart (2026-12-06)
+- Admin console **Admins** tab: list admins, grant the `admin: true` claim by email, remove it (ends that account's sessions; you cannot remove yourself or the last admin), change history in `adminEvents`. Worker: `GET/POST /api/admin/admins`, `DELETE /api/admin/admins/:uid` via the Identity Toolkit admin API (needs the IAM role "Firebase Authentication Admin" on the Worker's service account; the UI shows the one-time steps when it is missing).
+- **User feedback** on each result ("Was this result right?" → correct / wrong + optional actual class and note): `POST /api/scans/:id/feedback` (owner only, rate-limited, only the `feedback` field changes); shown in history and in the admin scan table; summarised on the admin Overview, labelled as user-reported (not a verified label or a thesis metric).
+- **Scans per day** chart on the admin Overview (last 14 days in the admin's time zone, hover details, table view): `GET /api/admin/insights`.
+- **Dark mode** for the web app (header toggle, remembered per browser, follows the system by default; printing stays light).
+- Tests: Worker 77 (9 new), inference 57, frontend 17; browser run of every new flow.
+
 ## v9.2 — laptop server (2026-12-05)
 - `eggplantcare-backend/laptop.py` (Python standard library only, Windows-first):
   - `check`: checks Python packages, model bundle (SHA-256 + self-test), `worker/.dev.vars` and `frontend/.env`; fixes small mistakes itself (malformed `VITE_API_BASE_URL` such as `http://localhost:8787cd`, bad `AI_INFERENCE_URL`, missing local origins, duplicate keys) and keeps CRLF line endings.
