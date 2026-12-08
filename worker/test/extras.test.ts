@@ -88,6 +88,20 @@ describe("Admins tab API", () => {
     const body = await denied.json() as any;
     expect(body.code).toBe("AUTH_ADMIN_PERMISSION");
     expect(body.message).toContain("Firebase Authentication Admin");
+    expect(body.details).toEqual({
+      serviceAccount: "worker@demo-project.iam.gserviceaccount.com",
+      projectId: "demo-project",
+      role: "Firebase Authentication Admin",
+      iamUrl: "https://console.cloud.google.com/iam-admin/iam?project=demo-project"
+    });
+    expect(JSON.stringify(body)).not.toContain("PRIVATE KEY");
+  });
+
+  it("reports its release on / and /api/health", async () => {
+    const root = await (await call("GET", "/")).json() as any;
+    expect(root.release).toBe("9.4.0");
+    const health = await (await call("GET", "/api/health")).json() as any;
+    expect(health.release).toBe("9.4.0");
   });
 
   it("removes admin, ends that account's sessions, and protects self and the last admin", async () => {

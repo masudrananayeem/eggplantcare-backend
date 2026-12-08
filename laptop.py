@@ -9,6 +9,9 @@ Run from the eggplantcare-backend folder (Windows PowerShell, macOS or Linux):
     python laptop.py deploy    publish API (Cloudflare Worker) + web + admin (Cloudflare Pages)
     python laptop.py online    the published site uses the model running on this laptop   (Ctrl+C stops)
     python laptop.py local --online    both at the same time
+    python laptop.py status    which version runs here and on the live site
+    python laptop.py check-admins   can the Admins tab add/remove admins?
+    python laptop.py rollback  go back to the code before the last update (settings stay), then deploy
 
 Only the Python standard library is used. The frontend folder is expected next to this one
 (../eggplantcare-frontend); use --frontend PATH or the EGGPLANT_FRONTEND variable otherwise.
@@ -48,6 +51,9 @@ TOKEN_FILE = Path(os.environ.get("EGGPLANT_TOKEN_FILE", str(Path.home() / "bi-ed
 
 WEB_PROJECT = "eggplantcare-web"
 ADMIN_PROJECT = "eggplantcare-admin"
+APP_RELEASE = "9.4.0"
+BUILD_TAG = f"eggplantcare-app-{APP_RELEASE}"  # also in frontend packages/shared/src/version.ts
+BACKUP_DIR_NAME = "_backups"
 PORT_MODEL, PORT_API, PORT_WEB, PORT_ADMIN = 7860, 8787, 5173, 5174
 LOCAL_ORIGINS = [f"http://localhost:{PORT_WEB}", f"http://localhost:{PORT_ADMIN}"]
 LOCAL_PREDICT_URL = f"http://127.0.0.1:{PORT_MODEL}/predict"
@@ -855,11 +861,14 @@ def cmd_deploy(args) -> int:
     rep = Report()
     check_worker(rep)
     check_frontend(rep, front)
+    check_release(rep, front)
     if rep.errors:
-        raise Stop("Upore [XX] gula thik koro, tarpor abar chalao.")
+        raise Stop("Upore [XX] gula thik koro, tarpor abar chalao. Live site e kichu change kora hoy nai.")
     pnpm = shutil.which("pnpm")
     if not pnpm:
         raise Stop("pnpm nai. Chalao:  npm install -g pnpm@9.15.0")
+    if not (WORKER / "node_modules" / "jose").is_dir() and shutil.which("npm"):
+        run([shutil.which("npm"), "install", "--no-audit", "--no-fund"], WORKER)
     dev_vars = env_values(WORKER / ".dev.vars")
     token = inference_token()
 
@@ -905,12 +914,18 @@ def cmd_deploy(args) -> int:
 
     step("4/6 Web + admin build")
     set_env_value(front / ".env.production", "VITE_API_BASE_URL", worker_url)
+    run([pnpm, "install", "--frozen-lockfile"], front)
+    for app in ("web", "admin"):
+        shutil.rmtree(front / "apps" / app / "dist", ignore_errors=True)  # never upload an old build
     run([pnpm, "--filter", "@eggplant/web", "build"], front)
     run([pnpm, "--filter", "@eggplant/admin", "build"], front)
 
     step("5/6 Web + admin upload (Cloudflare Pages)")
     for project, app in ((args.web_project, "web"), (args.admin_project, "admin")):
-        run(wrangler_cmd() + ["pages", "deploy", str(front / "apps" / app / "dist"), "--project-name", project,
+        dist = front / "apps" / app / "dist"
+        if not (dist / "index.html").is_file():
+            raise Stop(f"{app} build pawa jay nai ({dist}).")
+        run(wrangler_cmd() + ["pages", "deploy", str(dist), "--project-name", project,
                               "--branch", "main", "--commit-dirty=true"], front, capture=True)
 
     step("6/6 Check")
@@ -919,16 +934,10 @@ def cmd_deploy(args) -> int:
         ok(f"API health OK (database {'OK' if health.get('databaseConfigured') else 'NOT configured'}, registry {health.get('registry')})")
     else:
         warn(f"API health {status}: {str(health)[:120]}")
-    for label, domain in (("web", web_domain), ("admin", admin_domain)):
-        for _ in range(10):
-            if http_get(f"https://{domain}/", 10)[0] == 200:
-                ok(f"{label} khulche: https://{domain}")
-                break
-            time.sleep(3)
-        else:
-            warn(f"{label} ekhono khulche na (prothombar 1-2 min lagte pare): https://{domain}")
+    live_ok = verify_live({"worker_url": worker_url, "web_url": f"https://{web_domain}", "admin_url": f"https://{admin_domain}"})
+    report_admin_permission()
 
-    say("\n================== DEPLOYED ==================")
+    say("\n================== DEPLOYED ==================" if live_ok else "\n============ DEPLOYED (live check baki) ============")
     say(f"  Web   : https://{web_domain}\n  Admin : https://{admin_domain}\n  API   : {worker_url}")
     say("\n  EKBAR e korte hobe (haate, 1 min):")
     say("   Firebase console -> Authentication -> Settings -> Authorized domains -> Add domain:")
@@ -936,6 +945,403 @@ def cmd_deploy(args) -> int:
     say("\n  Model chalu korte (laptop server):  python laptop.py online")
     say("==============================================")
     return 0
+
+
+# ---------------------------------------------------------------- release, live check, admins permission
+def read_version(folder: Path) -> str | None:
+    f = folder / "VERSION"
+    if not f.is_file():
+        return None
+    try:
+        return f.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def guess_frontend_version(front: Path) -> str:
+    v = read_version(front)
+    if v:
+        return v
+    if (front / "apps" / "admin" / "src" / "AdminsPage.tsx").is_file():
+        return "9.3"
+    if (front / "apps" / "admin" / "src" / "ModelsPage.tsx").is_file():
+        return "9.0-9.2"
+    return "purono (9 er age)" if (front / "package.json").is_file() else "nai"
+
+
+def guess_backend_version(back: Path) -> str:
+    v = read_version(back)
+    if v:
+        return v
+    if (back / "worker" / "src" / "admins.ts").is_file():
+        return "9.3"
+    if (back / "laptop.py").is_file():
+        return "9.2"
+    return "purono (9.2 er age)" if (back / "worker").is_dir() else "nai"
+
+
+def check_release(rep: Report, front: Path) -> None:
+    step(f"Version: dui folder ei {APP_RELEASE} kina")
+    say(f"     backend : {ROOT}")
+    say(f"     frontend: {front}")
+    back_v, front_v = guess_backend_version(ROOT), guess_frontend_version(front)
+    if back_v != APP_RELEASE:
+        rep.error(f"backend folder er VERSION {back_v}, kintu laptop.py {APP_RELEASE}. Update ta purapuri copy hoy nai.")
+    else:
+        ok(f"backend  v{back_v}")
+    version_ts = front / "packages" / "shared" / "src" / "version.ts"
+    tagged = version_ts.is_file() and BUILD_TAG in version_ts.read_text(encoding="utf-8", errors="replace")
+    if front_v != APP_RELEASE or not tagged:
+        rep.error(f"frontend folder ta purono (v{front_v}). Deploy korle live site e purono admin/web e thakbe. "
+                  f"Notun zip er APPLY_UPDATE.py chalao (or notun eggplantcare-frontend folder ta {front} e bosao).")
+    else:
+        ok(f"frontend v{front_v}")
+
+
+def live_release(base_url: str) -> tuple[str | None, str]:
+    """Release of a published Pages site, read from the build tag inside its JavaScript."""
+    status, html = http_get(f"{base_url.rstrip('/')}/?v={int(time.time())}", 15)
+    if status != 200 or not isinstance(html, str):
+        return None, f"HTTP {status}"
+    scripts = list(dict.fromkeys(re.findall(r'(?:src|href)="(/assets/[^"?#]+\.js)"', html)))
+    if not scripts:
+        return None, "page e JavaScript pawa jay nai"
+    for src in scripts:
+        code, js = http_get(f"{base_url.rstrip('/')}{src}", 25)
+        if code == 200 and isinstance(js, str):
+            m = re.search(r"eggplantcare-app-(\d+\.\d+\.\d+)", js)
+            if m:
+                return m.group(1), src
+    return None, "build tag nai (9.4 er ager version)"
+
+
+def worker_release(worker_url: str) -> str | None:
+    status, body = http_get(f"{worker_url.rstrip('/')}/", 15)
+    if status == 200 and isinstance(body, dict):
+        return str(body["release"]) if body.get("release") else "9.3 ba ager"
+    return None
+
+
+def verify_live(urls: dict[str, str], wait: float = 120) -> bool:
+    step("Live site e notun version cholche kina (check)")
+    good = True
+    worker = urls.get("worker_url")
+    if worker:
+        rel = worker_release(worker)
+        if rel == APP_RELEASE:
+            ok(f"API   v{rel}  ({worker})")
+        else:
+            good = False
+            bad(f"API   {rel or 'khulche na'} (dorkar {APP_RELEASE})  ({worker})")
+    for label, key in (("web", "web_url"), ("admin", "admin_url")):
+        url = urls.get(key)
+        if not url:
+            continue
+        deadline = time.time() + wait
+        found, note = live_release(url)
+        while found != APP_RELEASE and time.time() < deadline:
+            time.sleep(6)
+            found, note = live_release(url)
+        if found == APP_RELEASE:
+            ok(f"{label:<5} v{found}  ({url})")
+        else:
+            good = False
+            bad(f"{label:<5} {('v' + found) if found else note}  (dorkar {APP_RELEASE})  ({url})")
+    if not good:
+        warn("Cloudflare kokhono 1-2 min deri kore. 2 min pore:  python laptop.py status")
+    return good
+
+
+def admin_permission() -> dict:
+    """Asks Google whether the Worker's service account may manage Firebase users."""
+    v = env_values(WORKER / ".dev.vars")
+    script = WORKER / "scripts" / "check-admin-permission.mjs"
+    if not script.is_file() or not (WORKER / "node_modules" / "jose").is_dir():
+        return {"ok": False, "status": 0, "reason": "checker-missing"}
+    env = dict(os.environ, EC_CLIENT_EMAIL=v.get("FIREBASE_CLIENT_EMAIL", ""),
+               EC_PRIVATE_KEY=v.get("FIREBASE_PRIVATE_KEY", ""), EC_PROJECT_ID=v.get("FIREBASE_PROJECT_ID", ""))
+    try:
+        proc = subprocess.run([node_bin(), str(script)], cwd=str(WORKER), env=env, capture_output=True, text=True, timeout=60)
+        line = (proc.stdout or "").strip().splitlines()[-1] if (proc.stdout or "").strip() else ""
+        return json.loads(line) if line else {"ok": False, "status": 0, "reason": (proc.stderr or "no output")[-200:]}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "status": 0, "reason": f"{type(exc).__name__}"}
+
+
+def report_admin_permission() -> bool:
+    step("Admins tab: notun admin add korar permission")
+    r = admin_permission()
+    sa, project = r.get("serviceAccount") or "(worker/.dev.vars er FIREBASE_CLIENT_EMAIL)", r.get("projectId") or ""
+    if r.get("ok"):
+        ok("Worker notun admin add/remove korte parbe. Admin panel -> Admins tab -> email diye 'Make admin'.")
+        return True
+    if r.get("status") in (401, 403):
+        warn("Admins tab e 'Make admin' ekhono kaj korbe na: Worker er service account e ekta role dite hobe (ekbar, 1 min):")
+        say(f"       1. Ei link kholo: https://console.cloud.google.com/iam-admin/iam?project={project}")
+        say(f"       2. List e ei account ta khujo:  {sa}")
+        say("          tar dan pashe pencil (Edit principal) chapo")
+        say("       3. 'Add another role' -> search: Firebase Authentication Admin -> select -> Save")
+        say("       4. 1-2 min pore:  python laptop.py check-admins   (OK dekhale admin panel e Try again)")
+        return False
+    warn(f"Permission check kora gelo na ({r.get('reason') or r.get('status')}). Pore:  python laptop.py check-admins")
+    return False
+
+
+def cmd_check_admins(_args) -> int:
+    return 0 if report_admin_permission() else 1
+
+
+def cmd_status(args) -> int:
+    front = frontend_dir(args.frontend)
+    step("Ei laptop er code")
+    say(f"     backend  v{guess_backend_version(ROOT)}  {ROOT}")
+    say(f"     frontend v{guess_frontend_version(front)}  {front}")
+    state = load_state()
+    if not state.get("worker_url"):
+        warn("Ekhono deploy hoy nai (python laptop.py deploy)")
+        return 1
+    return 0 if verify_live(state, wait=0) else 1
+
+
+# ---------------------------------------------------------------- update / rollback
+SKIP_DIRS = {"node_modules", "dist", ".wrangler", ".laptop", ".venv", "venv", "__pycache__", ".pytest_cache",
+             BACKUP_DIR_NAME, ".git", ".turbo", "screenshots-test-run"}
+KEEP_NAMES = {".env", ".env.local", ".env.production", ".env.development", ".env.production.local",
+              ".env.development.local", ".dev.vars", ".firebaserc"}
+MERGE_FILES = {"eggplantcare-backend/worker/wrangler.toml"}
+APP_DIRS = ("eggplantcare-backend", "eggplantcare-frontend")
+
+
+def _skipped(rel: str) -> bool:
+    parts = rel.split("/")
+    if any(p in SKIP_DIRS for p in parts[:-1]):
+        return True
+    if rel.startswith("eggplantcare-backend/inference-service/bundle/") or rel.endswith(".tsbuildinfo"):
+        return True
+    return parts[-1] in (".DS_Store", "Thumbs.db")
+
+
+def code_files(root: Path) -> dict[str, Path]:
+    """Every code/doc file of an install (relative posix path -> absolute path), secrets excluded."""
+    out: dict[str, Path] = {}
+    for top in APP_DIRS:
+        base = root / top
+        if not base.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS
+                           and not (Path(dirpath) / d).as_posix().endswith("eggplantcare-backend/inference-service/bundle")]
+            for name in filenames:
+                p = Path(dirpath) / name
+                rel = p.relative_to(root).as_posix()
+                if name in KEEP_NAMES or _skipped(rel):
+                    continue
+                out[rel] = p
+    for p in root.iterdir():
+        if p.is_file() and p.suffix.lower() in (".md", ".py", ".txt") and p.name not in KEEP_NAMES:
+            out[p.name] = p
+    return out
+
+
+def merge_wrangler(new_text: str, old_text: str) -> str:
+    """New wrangler.toml, but every [vars] value and the Worker name this laptop already uses."""
+    merged = new_text
+    for key in re.findall(r'^([A-Z][A-Z0-9_]*)\s*=\s*".*"\s*$', new_text, re.M):
+        old = get_toml_var(old_text, key)
+        if old is not None and not old.startswith(("replace-with", "<")):
+            merged = set_toml_var(merged, key, old)
+    m_old = re.search(r'^name\s*=\s*"(.*)"\s*$', old_text, re.M)
+    if m_old:
+        merged = re.sub(r'^name\s*=\s*".*"\s*$', f'name = "{m_old.group(1)}"', merged, count=1, flags=re.M)
+    return merged
+
+
+def backup_install(root: Path, label: str) -> Path:
+    """Zips the install's code AND its local settings (.env, .dev.vars) so it can be restored."""
+    out_dir = root / BACKUP_DIR_NAME
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = out_dir / f"before-{label}-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    files = code_files(root)
+    for top in APP_DIRS:  # settings too: this zip stays on this laptop
+        for dirpath, dirnames, filenames in os.walk(root / top):
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+            for name in filenames:
+                if name in KEEP_NAMES:
+                    p = Path(dirpath) / name
+                    files[p.relative_to(root).as_posix()] = p
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+        for rel, p in sorted(files.items()):
+            z.write(p, rel)
+    return target
+
+
+def find_installs(exclude: Path | None = None) -> list[Path]:
+    """Folders that hold a configured EggplantCare install (worker/.dev.vars + frontend)."""
+    def is_install(d: Path) -> bool:
+        return (d / "eggplantcare-backend" / "worker" / ".dev.vars").is_file() and (d / "eggplantcare-frontend" / "package.json").is_file()
+
+    skip = {"windows", "program files", "program files (x86)", "programdata", "$recycle.bin", "appdata",
+            "node_modules", "system volume information", ".git", "library", "applications", "proc", "sys", "usr"}
+    roots: list[tuple[Path, int]] = []
+    home = Path.home()
+    for sub in ("Desktop", "Documents", "Downloads", "OneDrive", "Projects", ""):
+        roots.append((home / sub, 4))
+    if WINDOWS:
+        for letter in "CDEFGH":
+            drive = Path(f"{letter}:\\")
+            if drive.exists():
+                roots.append((drive, 3))
+    found: list[Path] = []
+    seen: set[str] = set()
+    for base, depth in roots:
+        stack = [(base, 0)]
+        while stack:
+            d, lvl = stack.pop()
+            try:
+                key = str(d.resolve()).lower()
+            except OSError:
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            if is_install(d):
+                if not exclude or d.resolve() != exclude.resolve():
+                    found.append(d.resolve())
+                continue
+            if lvl >= depth:
+                continue
+            try:
+                for entry in os.scandir(d):
+                    if entry.is_dir(follow_symlinks=False) and entry.name.lower() not in skip and not entry.name.startswith("."):
+                        stack.append((Path(entry.path), lvl + 1))
+            except OSError:
+                continue
+    return sorted(set(found), key=lambda p: str(p).lower())
+
+
+def ask(question: str, assume_yes: bool) -> bool:
+    if assume_yes:
+        say(f"{question} y")
+        return True
+    try:
+        return input(f"{question} (y/n): ").strip().lower() in ("y", "yes", "h", "ha", "haan")
+    except EOFError:
+        return False
+
+
+def install_dependencies(root: Path) -> None:
+    pnpm = shutil.which("pnpm")
+    if not pnpm:
+        raise Stop("pnpm nai. Chalao:  npm install -g pnpm@9.15.0   tarpor abar chalao.")
+    run([pnpm, "install", "--frozen-lockfile"], root / "eggplantcare-frontend")
+    npm = shutil.which("npm")
+    if npm:
+        run([npm, "install", "--no-audit", "--no-fund"], root / "eggplantcare-backend" / "worker")
+
+
+def cmd_update(args) -> int:
+    source = Path(args.source).resolve() if args.source else ROOT.parent
+    if not (source / "eggplantcare-backend" / "laptop.py").is_file() or not (source / "eggplantcare-frontend" / "package.json").is_file():
+        raise Stop(f"Update er folder thik na: {source}")
+    step(f"Update {APP_RELEASE}: kon folder e deploy kora EggplantCare ache, khujchi")
+    if args.target:
+        target = Path(args.target).resolve()
+        if not (target / "eggplantcare-backend" / "worker" / ".dev.vars").is_file():
+            raise Stop(f"{target} e eggplantcare-backend\\worker\\.dev.vars nai. Je folder theke deploy korechile seta dao.")
+    else:
+        installs = find_installs(exclude=source)
+        if not installs:
+            raise Stop("Kono configured install pawa jay nai. Path dao:  python APPLY_UPDATE.py \"D:\\Web Development\\Eggplantcare-AI\"")
+        for i, p in enumerate(installs, 1):
+            st = {}
+            try:
+                st = json.loads((p / "eggplantcare-backend" / ".laptop" / "state.json").read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                pass
+            say(f"   {i}. {p}   (backend v{guess_backend_version(p / 'eggplantcare-backend')}, "
+                f"frontend v{guess_frontend_version(p / 'eggplantcare-frontend')}"
+                f"{', deploy kora: ' + st['admin_url'] if st.get('admin_url') else ''})")
+        if len(installs) > 1:
+            warn("Ekadhik copy pawa gelo. Je folder theke 'python laptop.py deploy' chalao, seta bachai nao.")
+            if args.yes:
+                raise Stop("--yes er sathe path o dao:  python APPLY_UPDATE.py \"<folder>\"")
+            pick = input(f"Kon ta update korbo? (1-{len(installs)}): ").strip()
+            if not pick.isdigit() or not 1 <= int(pick) <= len(installs):
+                raise Stop("Kichu change kora hoy nai.")
+            target = installs[int(pick) - 1]
+        else:
+            target = installs[0]
+    if target == source:
+        raise Stop("Update er folder ar install er folder ek. Zip ta alada folder e unzip koro (jemon Downloads).")
+    ok(f"Install: {target}")
+
+    new_files, old_files = code_files(source), code_files(target)
+    changed = [r for r, p in new_files.items() if r not in MERGE_FILES and (r not in old_files or old_files[r].read_bytes() != p.read_bytes())]
+    say(f"     {len(changed)} ta file notun/bodlabe. .env, .dev.vars, model bundle, .laptop, node_modules dhora hobe na.")
+    if not ask(f"{target} update korbo?", args.yes):
+        raise Stop("Kichu change kora hoy nai.")
+
+    step("1/4 Backup (agerta phire pete)")
+    backup = backup_install(target, f"{APP_RELEASE}")
+    ok(f"Backup: {backup}   (ferot jete:  python laptop.py rollback)")
+
+    step("2/4 Notun code copy")
+    for rel in changed:
+        dst = target / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(new_files[rel], dst)
+    for rel in MERGE_FILES:
+        if rel in new_files:
+            dst = target / rel
+            old_text = dst.read_text(encoding="utf-8") if dst.is_file() else ""
+            new_text = new_files[rel].read_text(encoding="utf-8")
+            dst.write_text(merge_wrangler(new_text, old_text) if old_text else new_text, encoding="utf-8")
+    ok(f"{len(changed)} ta file copy holo")
+
+    step("3/4 Packages (pnpm install, npm install)")
+    install_dependencies(target)
+
+    step("4/4 Deploy")
+    laptop = target / "eggplantcare-backend" / "laptop.py"
+    if args.no_deploy or not ask("Ekhon live site e deploy korbo?", args.yes):
+        say(f"\nDeploy pore korte:  cd \"{laptop.parent}\"  tarpor  python laptop.py deploy")
+        return 0
+    return subprocess.run([sys.executable, str(laptop), "deploy"], cwd=str(laptop.parent)).returncode
+
+
+def cmd_rollback(args) -> int:
+    root = ROOT.parent
+    backups = sorted((root / BACKUP_DIR_NAME).glob("before-*.zip"))
+    if args.file:
+        chosen = Path(args.file).resolve()
+    elif backups:
+        chosen = backups[-1]
+    else:
+        raise Stop(f"Kono backup nai ({root / BACKUP_DIR_NAME}).")
+    step(f"Rollback: {chosen.name}")
+    with zipfile.ZipFile(chosen) as z:
+        names = [n for n in z.namelist() if not n.endswith("/")]
+        restore = [n for n in names if Path(n).name not in KEEP_NAMES]
+        if not ask(f"{root} er code {chosen.name} er moto kore dibo? (.env/.dev.vars/model bundle thakbe)", args.yes):
+            raise Stop("Kichu change kora hoy nai.")
+        current = code_files(root)
+        extra = [r for r in current if r not in set(names) and not r.startswith(BACKUP_DIR_NAME)]
+        moved_dir = root / BACKUP_DIR_NAME / f"removed-{time.strftime('%Y%m%d-%H%M%S')}"
+        for rel in extra:  # files the update added: moved aside, never deleted
+            dst = moved_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(current[rel]), str(dst))
+        for rel in restore:
+            dst = root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(rel) as src, open(dst, "wb") as out:
+                shutil.copyfileobj(src, out)
+    ok(f"{len(restore)} ta file ferot ana holo" + (f"; {len(extra)} ta notun file sorano holo: {moved_dir}" if extra else ""))
+    install_dependencies(root)
+    if args.no_deploy or not ask("Live site eo ager version deploy korbo?", args.yes):
+        say("Deploy pore korte:  python laptop.py deploy")
+        return 0
+    return subprocess.run([sys.executable, str(ROOT / "laptop.py"), "deploy"], cwd=str(ROOT)).returncode
 
 
 # ---------------------------------------------------------------- main
@@ -956,6 +1362,17 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("deploy", help="publish Worker + web + admin to Cloudflare")
     p.add_argument("--web-project", default=WEB_PROJECT)
     p.add_argument("--admin-project", default=ADMIN_PROJECT)
+    sub.add_parser("status", help="versions on this laptop and on the live site")
+    sub.add_parser("check-admins", help="can the Worker add/remove admins (Admins tab)?")
+    p = sub.add_parser("update", help="copy this release into the configured install, back it up first, then deploy")
+    p.add_argument("target", nargs="?", help="install folder (contains eggplantcare-backend and eggplantcare-frontend)")
+    p.add_argument("--from", dest="source", help="folder of the new release (default: the folder of this laptop.py)")
+    p.add_argument("--yes", action="store_true", help="answer yes to every question")
+    p.add_argument("--no-deploy", action="store_true", help="copy and install only")
+    p = sub.add_parser("rollback", help="go back to the code before the last update (settings stay)")
+    p.add_argument("--file", help="backup zip (default: the newest in _backups)")
+    p.add_argument("--yes", action="store_true")
+    p.add_argument("--no-deploy", action="store_true")
     args = ap.parse_args(argv)
     import signal
 
@@ -976,6 +1393,14 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_run(args, local=False, online=True)
         if args.cmd == "deploy":
             return cmd_deploy(args)
+        if args.cmd == "status":
+            return cmd_status(args)
+        if args.cmd == "check-admins":
+            return cmd_check_admins(args)
+        if args.cmd == "update":
+            return cmd_update(args)
+        if args.cmd == "rollback":
+            return cmd_rollback(args)
     except Stop as exc:
         say(f"\n[XX] {exc}")
         return 1

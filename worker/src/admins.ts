@@ -32,6 +32,17 @@ export const PERMISSION_HELP =
   "The Worker's service account is not allowed to manage Firebase users yet. Google Cloud console → IAM → " +
   "edit the Worker's service account (eggplantcare-worker@…) → Add role \"Firebase Authentication Admin\" → Save, wait a minute and try again.";
 
+/** Which account needs the role and where to add it: shown to admins in the setup box. */
+export function permissionDetails(env: GoogleEnv): Record<string, string> {
+  const projectId = env.FIREBASE_PROJECT_ID || "";
+  return {
+    serviceAccount: env.FIREBASE_CLIENT_EMAIL || "",
+    projectId,
+    role: "Firebase Authentication Admin",
+    iamUrl: `https://console.cloud.google.com/iam-admin/iam${projectId ? `?project=${encodeURIComponent(projectId)}` : ""}`
+  };
+}
+
 function requireAuthApi(env: GoogleEnv) {
   if (!googleConfigured(env)) {
     throw new ApiError(503, "DATABASE_NOT_CONFIGURED", "The Worker needs its Firebase service-account secrets before admins can be managed.");
@@ -46,7 +57,7 @@ async function idt<T>(env: GoogleEnv, path: string, init: RequestInit = {}): Pro
   });
   if (response.status === 401 || response.status === 403) {
     console.error("Identity Toolkit refused the request", response.status);
-    throw new ApiError(403, "AUTH_ADMIN_PERMISSION", PERMISSION_HELP);
+    throw new ApiError(403, "AUTH_ADMIN_PERMISSION", PERMISSION_HELP, permissionDetails(env));
   }
   if (!response.ok) {
     console.error("Identity Toolkit request failed", response.status, (await response.text()).slice(0, 300));

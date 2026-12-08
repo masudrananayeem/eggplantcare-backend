@@ -1,5 +1,14 @@
 # Changelog
 
+## v9.4 — safe update + live version check (2026-12-08)
+- Why: after the v9.3 deploy the live admin console still showed no Admins tab. The most likely cause is that the uploaded build came from a folder without the new frontend code; 9.4 checks this before and after every deploy.
+- `APPLY_UPDATE.py` (root) / `python laptop.py update`: finds the configured install (worker/.dev.vars), backs up its code and settings to `_backups/`, copies only code (never `.env`, `.dev.vars`, the model bundle or `.laptop`), keeps the `wrangler.toml` values, runs pnpm/npm install, then deploys.
+- `laptop.py deploy` stops before touching Cloudflare when the backend and frontend folders are not the same release; it reinstalls packages, deletes old `dist` builds before building, and after upload confirms that API, web and admin all report v9.4.0 (build tag `eggplantcare-app-9.4.0` in the published JavaScript, `release` on the Worker).
+- New commands: `status` (versions here and live), `check-admins` (may the Worker grant/revoke the admin claim?), `rollback` (restore the code from the last backup, settings untouched, then deploy).
+- Admins tab: the one-time setup box now names the exact service account (with a Copy button) and links straight to the project's IAM page. The Worker sends these non-secret details with the `AUTH_ADMIN_PERMISSION` error.
+- Version shown in the admin and web footers; Worker `/` and `/api/health` report `release`.
+- Tests: Worker 78, frontend 17, inference 57; update, rollback and live check tested on a copy of a v9.3 install.
+
 ## v9.3 — admins, feedback, dark mode, daily chart (2026-12-06)
 - Admin console **Admins** tab: list admins, grant the `admin: true` claim by email, remove it (ends that account's sessions; you cannot remove yourself or the last admin), change history in `adminEvents`. Worker: `GET/POST /api/admin/admins`, `DELETE /api/admin/admins/:uid` via the Identity Toolkit admin API (needs the IAM role "Firebase Authentication Admin" on the Worker's service account; the UI shows the one-time steps when it is missing).
 - **User feedback** on each result ("Was this result right?" → correct / wrong + optional actual class and note): `POST /api/scans/:id/feedback` (owner only, rate-limited, only the `feedback` field changes); shown in history and in the admin scan table; summarised on the admin Overview, labelled as user-reported (not a verified label or a thesis metric).

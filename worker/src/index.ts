@@ -30,6 +30,8 @@ export interface Env extends GoogleEnv, InferenceEnv {
 
 // Only the default handler and functions may be exported from the Worker entry module.
 const API_VERSION = "2.0.0";
+/** EggplantCare release; `laptop.py deploy` checks it after publishing. */
+const RELEASE = "9.4.0";
 const MAX_DEFAULT = 8 * 1024 * 1024;
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
   new Response(JSON.stringify(data), {
@@ -62,7 +64,7 @@ export default {
 
     try {
       if (path === "/" && method === "GET") {
-        return json({ service: "eggplantcare-api", version: API_VERSION, docs: "/api/health" }, 200, cors);
+        return json({ service: "eggplantcare-api", version: API_VERSION, release: RELEASE, docs: "/api/health" }, 200, cors);
       }
       if (path === "/api/health" && method === "GET") return json(await health(env), 200, cors);
       if (path === "/api/model" && method === "GET") {
@@ -86,7 +88,7 @@ export default {
       if (path.startsWith("/api/admin/")) return json(await adminRoute(request, env, path, method), 200, cors);
       return json({ code: "NOT_FOUND", message: "Route not found." }, 404, cors);
     } catch (error) {
-      if (error instanceof ApiError) return json({ code: error.code, message: error.message }, error.status, cors);
+      if (error instanceof ApiError) return json({ code: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) }, error.status, cors);
       if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
         return json({ code: "INFERENCE_TIMEOUT", message: "The AI model took too long to respond. Please try again." }, 504, cors);
       }
@@ -102,6 +104,7 @@ async function health(env: Env) {
     ok: true,
     service: "eggplantcare-api",
     version: API_VERSION,
+    release: RELEASE,
     aiConfigured: Boolean(active.target),
     modelSource: active.target?.source ?? null,
     activeModelId: active.target?.modelId ?? null,
